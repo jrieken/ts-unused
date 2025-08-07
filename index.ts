@@ -119,25 +119,28 @@ function isReferenced(service: ts.LanguageService, node: ts.Node): boolean {
     const source = node.getSourceFile();
     const fileName = source.fileName;
     const span = { start: node.parent.getStart(), end: node.parent.getEnd() };
-    for (const { definition, references } of service.findReferences(fileName, node.getStart())) {
-
-        for (const reference of references) {
-            if (reference.isDefinition) {
-                // ignore definition
-                continue;
+    const refs = service.findReferences(fileName, node.getStart());
+    if (refs) {
+        for (const { definition, references } of refs) {
+    
+            for (const reference of references) {
+                if (reference.isDefinition) {
+                    // ignore definition
+                    continue;
+                }
+                if (match(reference.fileName, '{**/test/**,**.test.ts}')) {
+                    // ignore test-files
+                    continue;
+                }
+                if (definition.kind === ts.ScriptElementKind.classElement
+                    && reference.fileName === fileName
+                    && reference.textSpan.start >= span.start && reference.textSpan.start + reference.textSpan.length < span.end
+                ) {
+                    // ignore references from within
+                    continue;
+                }
+                return true;
             }
-            if (match(reference.fileName, '{**/test/**,**.test.ts}')) {
-                // ignore test-files
-                continue;
-            }
-            if (definition.kind === ts.ScriptElementKind.classElement
-                && reference.fileName === fileName
-                && reference.textSpan.start >= span.start && reference.textSpan.start + reference.textSpan.length < span.end
-            ) {
-                // ignore references from within
-                continue;
-            }
-            return true;
         }
     }
     return false;
@@ -146,7 +149,7 @@ function isReferenced(service: ts.LanguageService, node: ts.Node): boolean {
 function collectTargets(node: ts.Node, filter: NodeFilter, bucket: Set<ts.Node>): void {
     ts.forEachChild(node, child => {
 
-        if (!node.modifiers || !node.modifiers.some(value => value.kind === ts.SyntaxKind.PrivateKeyword)) {
+        if (node.kind !== ts.SyntaxKind.PrivateKeyword) {
 
             let ident: ts.Node;
             switch (node.kind) {
@@ -222,4 +225,3 @@ for (const file of service.getProgram().getSourceFiles()) {
 
 console.log(`Found ${unused.length} unused symbols with potential for saving ${totalLines} lines of unused code`);
 console.log(unused.join('\n'));
-
