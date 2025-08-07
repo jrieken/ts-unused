@@ -18,21 +18,21 @@ function createMatcher(raw) {
         let namePattern = raw.substring(pipe + 1);
         let lineNumber = Number(raw.substring(colon + 1)) || undefined;
         return node => {
-            const source = node.getSourceFile();
-            if (pathPattern && match(source.fileName, pathPattern)) {
+            const src = node.getSourceFile();
+            if (pathPattern && match(src.fileName, pathPattern)) {
                 return true;
             }
             if (namePattern && match(node.getText(), namePattern)) {
                 return true;
             }
-            if (lineNumber && source.getLineAndCharacterOfPosition(node.getStart()).line + 1 === lineNumber) {
+            if (lineNumber && src.getLineAndCharacterOfPosition(node.getStart()).line + 1 === lineNumber) {
                 return true;
             }
             return false;
         };
     }
 }
-function createFilter() {
+function newFilter() {
     let defaultExcludes = ['**/test/**', '**.test.ts', '**/*.d.ts'];
     let exclude = ~process.argv.indexOf('--ignoreCheck');
     if (exclude) {
@@ -50,11 +50,13 @@ function createFilter() {
     };
 }
 const host = new class {
+    _host;
+    _config;
     constructor() {
         const args = process.argv.slice(2);
         const cmd = ts.parseCommandLine(args);
         const result = ts.parseJsonText(cmd.options.project, ts.sys.readFile(cmd.options.project));
-        const configParseResult = ts.parseJsonSourceFileConfigFileContent(result, ts.sys, path_1.dirname(cmd.options.project));
+        const configParseResult = ts.parseJsonSourceFileConfigFileContent(result, ts.sys, (0, path_1.dirname)(cmd.options.project));
         this._host = ts.createCompilerHost(configParseResult.options);
         this._config = configParseResult;
     }
@@ -71,7 +73,7 @@ const host = new class {
         try {
             return ts.ScriptSnapshot.fromString(ts.sys.readFile(fileName));
         }
-        catch (_a) {
+        catch {
             return undefined;
         }
     }
@@ -107,30 +109,33 @@ function isReferenced(service, node) {
     const source = node.getSourceFile();
     const fileName = source.fileName;
     const span = { start: node.parent.getStart(), end: node.parent.getEnd() };
-    for (const { definition, references } of service.findReferences(fileName, node.getStart())) {
-        for (const reference of references) {
-            if (reference.isDefinition) {
-                // ignore definition
-                continue;
+    const refs = service.findReferences(fileName, node.getStart());
+    if (refs) {
+        for (const { definition, references } of refs) {
+            for (const reference of references) {
+                if (reference.isDefinition) {
+                    // ignore definition
+                    continue;
+                }
+                if (match(reference.fileName, '{**/test/**,**.test.ts}')) {
+                    // ignore test-files
+                    continue;
+                }
+                if (definition.kind === ts.ScriptElementKind.classElement
+                    && reference.fileName === fileName
+                    && reference.textSpan.start >= span.start && reference.textSpan.start + reference.textSpan.length < span.end) {
+                    // ignore references from within
+                    continue;
+                }
+                return true;
             }
-            if (match(reference.fileName, '{**/test/**,**.test.ts}')) {
-                // ignore test-files
-                continue;
-            }
-            if (definition.kind === ts.ScriptElementKind.classElement
-                && reference.fileName === fileName
-                && reference.textSpan.start >= span.start && reference.textSpan.start + reference.textSpan.length < span.end) {
-                // ignore references from within
-                continue;
-            }
-            return true;
         }
     }
     return false;
 }
 function collectTargets(node, filter, bucket) {
     ts.forEachChild(node, child => {
-        if (!node.modifiers || !node.modifiers.some(value => value.kind === ts.SyntaxKind.PrivateKeyword)) {
+        if (node.kind !== ts.SyntaxKind.PrivateKeyword) {
             let ident;
             switch (node.kind) {
                 case ts.SyntaxKind.InterfaceDeclaration:
@@ -152,6 +157,11 @@ function collectTargets(node, filter, bucket) {
     });
 }
 class UnusedSymbolRecord {
+    fileName;
+    symbolName;
+    start;
+    end;
+    span;
     constructor(fileName, symbolName, start, end, span = 1 + end.line - start.line) {
         this.fileName = fileName;
         this.symbolName = symbolName;
@@ -167,7 +177,7 @@ class UnusedSymbolRecord {
         return `${this.fileName}|${this.symbolName}:${1 + this.start.line} -> potentially save ~${this.span} lines`;
     }
 }
-const filter = createFilter();
+const filter = newFilter();
 const service = ts.createLanguageService(host);
 const unused = [];
 let totalLines = 0;
